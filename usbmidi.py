@@ -16,9 +16,9 @@ What keeps it from locking up again (see docs/usb-lockups.md):
 * a watchdog thread exits the process if a request outlives its hard deadline,
   so Docker's restart policy brings the bridge back clean.
 
-Interface 3 (vendor 84ef, product 0080) is a standard USB-MIDI 1.0
-MIDIStreaming interface: bulk OUT 0x03, bulk IN 0x83, one cable. Verified on
-the real pedal Oct 3, 2026.
+Interface 3 on Ampero Mini (84ef:0080) and original Ampero (84ef:0012) is a
+standard USB-MIDI 1.0 MIDIStreaming interface: bulk OUT 0x03, bulk IN 0x83,
+one cable. Verified on real pedals.
 """
 from __future__ import annotations
 
@@ -28,10 +28,14 @@ import os
 import threading
 import time
 
+import device_config
+
 log = logging.getLogger("ampero-usb")
 
-VID = int(os.environ.get("AMPERO_USB_VID", "0x84ef"), 0)
-PID = int(os.environ.get("AMPERO_USB_PID", "0x0080"), 0)
+VID = int((os.environ.get("AMPERO_USB_VID") or "0x84ef").strip(), 0)
+PROFILE = device_config.PROFILE
+PID = device_config.USB_PID
+PROFILE_DEFAULTS = device_config.DEFAULTS
 IFACE_ENV = os.environ.get("AMPERO_USB_INTERFACE")  # explicit interface number
 MODE_ENV = os.environ.get("AMPERO_USB_MODE")        # "midi" (4-byte packets) or "raw"
 XFER_TIMEOUT_MS = int(os.environ.get("AMPERO_USB_TIMEOUT_MS", "1000"))

@@ -1,7 +1,7 @@
 /* Tone panel: dial in one block of the patch the pedal has selected, from the browser.
 
    Every control change is one write to the bridge's edit buffer, followed by a read back.
-   Nothing here saves, backs up or restores. The ranges come from the bridge itself
+   Saving is offered only when the bridge explicitly enables it. The ranges come from the bridge itself
    (GET /api/rules), so a control cannot offer a value the bridge would refuse.
    The pure parts (record parsing, control specs, checks) are exported for the tests. */
 (function (root, factory) {
@@ -177,6 +177,17 @@
       }).then(function () { render(); say('Read from the pedal.'); }, function (e) { render(); say(errorText(e), true); }).then(function () { lock(false); });
     }
 
+    function savePatch() {
+      if (!S.patch || !ctx.saveEnabled()) return;
+      var label = S.patch.label, name = S.patch.name;
+      if (!ctx.confirm('Save current changes over ' + label + (name ? ' (' + name + ')' : '') + '?')) return;
+      lock(true);
+      say('Saving ' + label + '...');
+      call('/api/patch/save', { index: S.patch.index, name: name, confirm: 'SAVE ' + label }).then(function () {
+        say('Saved ' + label + '. Check the pedal screen; the save command has no reply.');
+      }, function (e) { say(errorText(e), true); }).then(function () { lock(false); });
+    }
+
     function modelOptions() {
       return modelsFor(ctx.models(), blockInfo().key).map(function (m) {
         var tag = m.status && m.status !== 'pedal-proven' ? ' (not proven)' : '';
@@ -207,9 +218,10 @@
 
     function render() {
       if (!ctx.connected()) { el.innerHTML = '<div class="panel"><p>Connect the bridge under Settings to use the tone editor.</p></div>'; return; }
-      var info = blockInfo(), h = '<div class="tbanner" role="note"><b>Edit buffer only.</b> Changes here are not saved to the pedal. Re-select the patch on the pedal to discard them.</div>';
+      var canSave = ctx.saveEnabled(), info = blockInfo(), h = '<div class="tbanner" role="note"><b>' + (canSave ? 'Edit, then save.' : 'Edit buffer only.') + '</b> Changes are temporary until saved. Re-select the patch on the pedal to discard them.</div>';
       h += '<div class="panel tpatch"><div><span class="lbl" id="tone-patch-label">' + (S.patch ? esc(S.patch.label) : '-') + '</span> <span id="tone-patch-name">' + (S.patch ? esc(S.patch.name) : 'not read yet') + '</span></div>' +
-        '<button type="button" class="pbtn" id="tone-refresh">Read from pedal</button></div>';
+        '<div class="row"><button type="button" class="pbtn" id="tone-refresh">Read from pedal</button>' +
+        (canSave && S.patch ? '<button type="button" class="pbtn pri" id="tone-save">Save preset</button>' : '') + '</div></div>';
       h += '<div class="sect">Block</div><div class="seg" role="group" aria-label="Block">' + BLOCKS.map(function (b) {
         return '<button type="button" class="pbtn' + (b.slot === S.slot ? ' pri' : '') + '" data-block="' + b.slot + '" aria-pressed="' + (b.slot === S.slot) + '">' + b.label + '</button>';
       }).join('') + '</div>';
@@ -263,6 +275,7 @@
       var t = e.target.closest('button');
       if (!t) return;
       if (t.id === 'tone-refresh') refresh();
+      else if (t.id === 'tone-save') savePatch();
       else if (t.id === 'tone-model-set') setModel();
       else if (t.dataset.set !== undefined) setParam(t.dataset.set);
       else if (t.dataset.block) { S.slot = t.dataset.block; S.rules = null; S.spec = {}; S.code = null; S.status = ''; refresh(); }

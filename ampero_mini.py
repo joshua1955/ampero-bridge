@@ -15,7 +15,17 @@ checksum. kind 0x12 carries data, kind 0x11 is a query.
 """
 from __future__ import annotations
 
-HEADER = bytes([0xF0, 0x21, 0x25, 0x7F, 0x4D, 0x50, 0x2D, 0x32])
+import device_config
+
+
+def header_for_pid(pid: int) -> bytes:
+    """SysEx header used by supported first-generation Ampero hardware."""
+    product = 0x64 if pid == 0x0012 else 0x32
+    return bytes([0xF0, 0x21, 0x25, 0x7F, 0x4D, 0x50, 0x2D, product])
+
+
+USB_PID = device_config.USB_PID
+HEADER = header_for_pid(USB_PID)
 KIND_DATA = 0x12
 KIND_QUERY = 0x11
 

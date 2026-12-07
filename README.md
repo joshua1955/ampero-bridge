@@ -164,13 +164,15 @@ and it does the work on the real pedal: it reads what is there, changes the
 blocks, picks models, sets the knobs, checks its work by reading the patch back,
 and saves. It can also back up a patch before touching it.
 
-It has only been tested on the Ampero Mini, and that is the only pedal it
-supports. The Mini's USB-MIDI protocol differs from the Ampero II Stage, so
-nothing here is shared with those.
+Ampero Mini (`84ef:0080`) and original Ampero (`84ef:0012`) are selectable with
+one profile setting. The original Ampero has verified patch selection,
+edit-buffer model/parameter/block writes, read-back, and same-slot save on one
+real unit. Multi-patch restore remains disabled there by default. Its full model
+map is not independently verified. The Ampero II Stage protocol differs.
 
 ## What you need
 
-* An Ampero Mini plugged into the same computer that runs the bridge. The bridge
+* An Ampero Mini or original Ampero plugged into the same computer that runs the bridge. The bridge
   talks to the pedal over that computer's USB bus, so it cannot reach a pedal on
   another machine. Linux is the only system it has been run on (inside Docker, on
   one machine).
@@ -200,6 +202,8 @@ The repo has both (`.env.example` is the template for `.env`).
         environment:
           - PORT=8080
           - API_KEY=${API_KEY}
+          # Select mini (default) or ampero.
+          - AMPERO_DEVICE=${AMPERO_DEVICE}
           # Optional: origins allowed to use the site's bridge panel.
           - AMPERO_CORS_ORIGINS=${AMPERO_CORS_ORIGINS}
           # Optional overrides, only after checking GET /api/usb on the real pedal:
@@ -287,8 +291,8 @@ goes in the compose file.
 The container gets `/dev/bus/usb` and a cgroup rule for USB devices (major 189).
 It does not get `/dev/snd`, on purpose. The pedal only has to be plugged in when
 you want to change something, and replugging it is fine. Any USB port works:
-the bridge finds the pedal by its USB vendor and product ID (`84ef:0080`), not by
-port, so moving it to another port is fine.
+the bridge finds the pedal by its USB vendor and product ID (`84ef:0080` for
+Mini; `84ef:0012` for original Ampero), not by port. `AMPERO_DEVICE` selects it.
 
 ### Dockhand
 
@@ -687,6 +691,7 @@ Set these in `.env` (or Dockhand's Environment tab).
 | --- | --- | --- |
 | `API_KEY` | required | the key clients send in `X-Api-Key` |
 | `PORT` | 8080 | port inside the container |
+| `AMPERO_BIND_HOST` | `0.0.0.0` | listen address; use `127.0.0.1` for a host-local direct Python run |
 | `DATA_DIR` | `./data` | host folder for the remembered patch names (compose setting, mounted at `/data`) |
 | `AMPERO_MODELS_FILE` | bundled | path to a different `models.json` for `/api/models`; the image ships the one from `site/` |
 | `AMPERO_HISTORY_POLL_S` | 2 | base seconds between the background reads that feed `/api/history`. `0` turns the history off. The wait grows on its own while the patch is changing or reads fail |
@@ -701,6 +706,31 @@ Set these in `.env` (or Dockhand's Environment tab).
 | `AMPERO_PATCH_COUNT` | 100 | how many patches a backup walks through, from index 0. Raise it if your pedal has more |
 | `AMPERO_PEDAL_SETTLE_S` | 0.4 | pause after selecting a patch before reading it, in copy, backup and restore |
 | `AMPERO_ALLOW_UNPROVEN_MODELS` | off | set to `1` to let `/api/model` send model codes not listed as proven |
+| `AMPERO_DEVICE` | `mini` | device profile: `mini` (`84ef:0080`) or `ampero` (`84ef:0012`). Selects USB PID, SysEx header, and capability defaults |
+| `AMPERO_USB_PID` | profile value | advanced override; overrides `AMPERO_DEVICE`. Unknown PIDs use a safe custom profile: read-only, save off, restore off |
+| `AMPERO_READ_ONLY` | off for supported profiles | set `1` to reject every POST and numbered patch read |
+| `AMPERO_ALLOW_SAVE` | on for Mini and Ampero | permits persistent patch save. Set `0` to allow edit-buffer writes without saving |
+| `AMPERO_ALLOW_RESTORE` | Mini: on; Ampero: off | permits restore workflows that may save several patches; original Ampero restore remains opt-in |
+
+Switch pedals in `.env`, then recreate the container:
+
+```dotenv
+# Ampero Mini
+AMPERO_DEVICE=mini
+```
+
+```dotenv
+# Original Ampero
+AMPERO_DEVICE=ampero
+```
+
+```bash
+docker compose up -d --force-recreate
+```
+
+For original Ampero, this profile enables edit-buffer writes and Save. To test
+multi-patch restore deliberately, also set `AMPERO_ALLOW_RESTORE=1`. To force
+safe inspection only, set `AMPERO_READ_ONLY=1`.
 
 More options (USB timeouts and so on) are listed in `docs/usb-lockups.md`.
 

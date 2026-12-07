@@ -30,3 +30,17 @@ def test_site_files_carry_no_personal_data():
         text = open(os.path.join(SITE, name), encoding="utf-8").read().lower()
         for pat in patterns:
             assert not re.search(pat, text), (name, pat)
+
+
+def test_bridge_panel_has_preset_selection_controls():
+    text = open(os.path.join(SITE, "bridge.js"), encoding="utf-8").read()
+    assert "data-select-patch" in text
+    assert "select-patch-ref" in text
+    assert "api('/api/patch/select', { index: index })" in text
+    assert "Unsaved edit-buffer changes will be lost" in text
+
+
+def test_bridge_passes_save_capability_to_tone_panel():
+    text = open(os.path.join(SITE, "bridge.js"), encoding="utf-8").read()
+    assert text.count("state.saveEnabled = health.save_enabled === true") == 2
+    assert "saveEnabled: function () { return state.saveEnabled; }" in text

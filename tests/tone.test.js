@@ -94,9 +94,11 @@ test('modelsFor and optionLabels read models.json', () => {
   assert.strictEqual(T.findModel(data, 'AMP', 9999), null);
 });
 
-test('the panel offers no save, backup or restore control', () => {
+test('the panel offers current-preset save but no backup or restore control', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'site', 'tone.js'), 'utf8');
-  assert.ok(!/\/api\/(patch\/save|backup|restore|block\/copy|midi)/.test(src));
+  assert.ok(src.includes("call('/api/patch/save'"));
+  assert.ok(src.includes("id=\"tone-save\""));
+  assert.ok(!/\/api\/(backup|restore|block\/copy|midi)/.test(src));
   assert.ok(!/[\u2014\u2013]/.test(src));
 });
 

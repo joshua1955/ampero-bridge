@@ -13,9 +13,11 @@ def test_tone_panel_logic():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_tone_panel_has_no_write_buttons_beyond_the_edit_buffer():
+def test_tone_panel_can_save_current_preset_but_has_no_other_persistent_writes():
     src = open(os.path.join(HERE, "..", "site", "tone.js"), encoding="utf-8").read()
-    for path in ("/api/patch/save", "/api/backup", "/api/restore", "/api/block/copy", "/api/midi"):
+    assert "/api/patch/save" in src
+    assert "confirm: 'SAVE ' + label" in src
+    for path in ("/api/backup", "/api/restore", "/api/block/copy", "/api/midi"):
         assert path not in src
     assert "unverified_ok" in src
 

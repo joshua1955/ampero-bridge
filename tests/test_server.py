@@ -91,8 +91,34 @@ def test_health_is_minimal_and_detail_needs_the_key(monkeypatch):
     assert call(base, "/api/health", key="")[0] == 401
     code, body = call(base, "/api/health")
     assert code == 200 and body["pedal_connected"] is True and body["usb_seen"] == {"libusb_devices": 3, "dev_nodes": 5}
+    assert body["device_profile"] == "mini" and body["usb_pid"] == "0x0080"
     monkeypatch.setattr(usb, "describe", lambda: {"present": False, "visible_devices": [{"id": "1d6b:0002", "bus": 1, "address": 1}]})
     assert call(base, "/api/usb")[1]["visible_devices"][0]["id"] == "1d6b:0002"
+    srv.shutdown()
+
+
+def test_read_only_blocks_posts_and_numbered_patch_reads(monkeypatch):
+    monkeypatch.setattr(server, "READ_ONLY", True)
+    srv, base = start(monkeypatch)
+    assert call(base, "/api/patch/select", {"index": 1}) == (
+        403, {"error": "read-only mode: writes are disabled for this pedal"})
+    assert call(base, "/api/patch/1") == (
+        403, {"error": "read-only mode allows only /api/patch/current"})
+    assert Fake.sent == []
+    srv.shutdown()
+
+
+def test_persistent_write_guard_allows_edit_buffer_but_blocks_save_and_restore(monkeypatch):
+    monkeypatch.setattr(server, "READ_ONLY", False)
+    monkeypatch.setattr(server, "SAVE_ENABLED", False)
+    monkeypatch.setattr(server, "RESTORE_ENABLED", False)
+    srv, base = start(monkeypatch)
+    assert call(base, "/api/block", {"block": "rvb", "on": False})[0] == 200
+    assert call(base, "/api/patch/save", {"index": 2, "name": "NO", "confirm": "SAVE P1-3"}) == (
+        403, {"error": "save is disabled for this pedal"})
+    assert call(base, "/api/restore", {"backup": {}}) == (
+        403, {"error": "restore is disabled for this pedal"})
+    assert Fake.sent == [("midi", bytes([0xB0, 56, 0]))]
     srv.shutdown()
 
 

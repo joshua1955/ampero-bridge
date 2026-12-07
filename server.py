@@ -68,6 +68,7 @@ def _env(name: str, default: str) -> str:
 
 API_KEY = os.environ.get("API_KEY", "")
 PORT = int(_env("PORT", "8080"))
+BIND_HOST = _env("AMPERO_BIND_HOST", "0.0.0.0")
 HARD_DEADLINE = float(_env("AMPERO_HARD_DEADLINE_S", "20"))
 MAX_BODY = 4096
 MAX_BIG_BODY = 3_000_000   # restore and .prst uploads carry a whole backup or file
@@ -76,6 +77,11 @@ MAX_THREADS = 64     # simultaneous connections; more get a quick 503
 MIN_KEY_LEN = 24
 PLACEHOLDER_KEYS = {"change-me-to-a-long-random-string"}
 ALLOW_UNPROVEN = os.environ.get("AMPERO_ALLOW_UNPROVEN_MODELS") == "1"
+# Device profiles set tested defaults. Every capability remains independently
+# overridable for hardware validation or a deliberately restricted deployment.
+READ_ONLY = _env("AMPERO_READ_ONLY", "1" if usb.PROFILE_DEFAULTS["read_only"] else "0") == "1"
+SAVE_ENABLED = _env("AMPERO_ALLOW_SAVE", "1" if usb.PROFILE_DEFAULTS["save"] else "0") == "1"
+RESTORE_ENABLED = _env("AMPERO_ALLOW_RESTORE", "1" if usb.PROFILE_DEFAULTS["restore"] else "0") == "1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS_FILES = [p for p in (os.environ.get("AMPERO_MODELS_FILE"),
                             os.path.join(_HERE, "models.json"),
@@ -1162,8 +1168,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "unauthorized"})
             return
         if path == "/api/health":
-            self._send(200, {"ok": True, "pedal_connected": usb.is_present(), "usb": link.status(),
-                              "usb_seen": usb.seen(), "history": history.status()})
+            self._send(200, {"ok": True, "pedal_connected": usb.is_present(), "device_profile": usb.PROFILE,
+                              "usb_pid": f"0x{usb.PID:04x}", "usb": link.status(),
+                              "usb_seen": usb.seen(), "history": history.status(), "read_only": READ_ONLY,
+                              "save_enabled": SAVE_ENABLED, "restore_enabled": RESTORE_ENABLED})
         elif path == "/api/patches/known":
             self._send(200, known.listing())
         elif path == "/api/history":
@@ -1190,7 +1198,10 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/patch/current":
             self._run(read_current_patch)
         elif path.startswith("/api/patch/") and path.count("/") == 3:
-            self._run(lambda: read_patch(_idx(path.rsplit("/", 1)[1])))
+            if READ_ONLY:
+                self._send(403, {"error": "read-only mode allows only /api/patch/current"})
+            else:
+                self._run(lambda: read_patch(_idx(path.rsplit("/", 1)[1])))
         else:
             self._send(404, {"error": "not found"})
 
@@ -1198,6 +1209,15 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authed():
             self._send(401, {"error": "unauthorized"})
+            return
+        if READ_ONLY:
+            self._send(403, {"error": "read-only mode: writes are disabled for this pedal"})
+            return
+        if path == "/api/patch/save" and not SAVE_ENABLED:
+            self._send(403, {"error": "save is disabled for this pedal"})
+            return
+        if path == "/api/restore" and not RESTORE_ENABLED:
+            self._send(403, {"error": "restore is disabled for this pedal"})
             return
         limit = MAX_BIG_BODY if path in BIG_BODY_PATHS else MAX_BODY
         self._run(lambda: handle_post(path, self._body(limit)))
@@ -1317,7 +1337,7 @@ def main():
     if HISTORY_POLL > 0:
         threading.Thread(target=poll_history, daemon=True, name="history").start()
         log.info("history on: reading the pedal every %.0fs, keeping %.0fs", HISTORY_POLL, HISTORY_WINDOW)
-    Server(("0.0.0.0", PORT), Handler).serve_forever()
+    Server((BIND_HOST, PORT), Handler).serve_forever()
 
 
 if __name__ == "__main__":

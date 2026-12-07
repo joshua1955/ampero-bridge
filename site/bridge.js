@@ -13,7 +13,7 @@
     ['copy', 'Block copy', 'Copy one block from a preset onto another.'],
     ['backup', 'Backup and restore', 'Dump every patch to a file and put patches back.'],
     ['import', 'Import', 'Look inside a .prst file or load a bridge backup.'],
-    ['tone', 'Tone editor', 'Set the model and knobs of any block on the pedal. Edit buffer only, never saves.']
+    ['tone', 'Tone editor', 'Set the model and knobs of any block on the pedal, then save the current preset when enabled.']
   ];
   var COPY_BLOCKS = ['fx1', 'fx2', 'amp', 'cab', 'eq', 'dly', 'rvb'];
   var $ = function (id) { return document.getElementById(id); };
@@ -22,7 +22,8 @@
     url: '', key: '', remember: false,
     features: { details: true, favorites: true, copy: true, backup: true, import: true, tone: true },
     modelData: null, tone: null,
-    connected: false, favPatches: {}, favModels: {}, known: [], models: null,
+    connected: false, saveEnabled: false, favPatches: {}, favModels: {}, known: [], models: null,
+    current: null,
     onlyStarred: false, tab: 'models', hooks: {}
   };
 
@@ -213,8 +214,9 @@
     if (!url || !key) { msg.textContent = 'Enter the bridge address (https://...) and the API key.'; msg.className = 'msg bad'; return; }
     state.url = url; state.key = key; state.remember = $('set-remember').checked;
     msg.textContent = 'Checking...'; msg.className = 'msg';
-    api('/api/health').then(function () {
+    api('/api/health').then(function (health) {
       state.connected = true;
+      state.saveEnabled = health.save_enabled === true;
       saveSettings();
       msg.textContent = 'Connected.'; msg.className = 'msg good';
       return loadFavorites();
@@ -227,7 +229,7 @@
   }
 
   function forget() {
-    state.url = ''; state.key = ''; state.connected = false; state.favPatches = {}; state.favModels = {};
+    state.url = ''; state.key = ''; state.connected = false; state.saveEnabled = false; state.favPatches = {}; state.favModels = {};
     saveSettings();
     $('set-url').value = ''; $('set-key').value = '';
     $('set-msg').textContent = 'Forgotten. Nothing is kept in this browser.'; $('set-msg').className = 'msg';
@@ -302,7 +304,8 @@
     if (!window.AmperoTone) return;
     if (!state.tone) {
       state.tone = window.AmperoTone.mount($('view-tone'), {
-        api: api, esc: esc, models: function () { return state.modelData; }, connected: function () { return state.connected; }
+        api: api, esc: esc, models: function () { return state.modelData; }, connected: function () { return state.connected; },
+        saveEnabled: function () { return state.saveEnabled; }, confirm: function (message) { return window.confirm(message); }
       });
     }
     state.tone.show();
@@ -315,7 +318,22 @@
     Promise.all([api('/api/patches/known'), loadFavorites()]).then(function (r) {
       state.known = r[0].patches || [];
       renderPresets();
+      return api('/api/patch/current');
+    }).then(function (p) {
+      rememberCurrent(p);
+      renderPresets();
     }, function (e) { note(e.message, true); });
+  }
+
+  function rememberCurrent(p) {
+    state.current = { index: p.index, label: p.label, name: p.name };
+    var found = false;
+    state.known = state.known.map(function (x) {
+      if (x.index !== p.index) return x;
+      found = true;
+      return { index: p.index, label: p.label, name: p.name };
+    });
+    if (!found) state.known.push(state.current);
   }
 
   function patchRows() {
@@ -332,17 +350,47 @@
 
   function label(i) { return 'P' + (Math.floor(i / 3) + 1) + '-' + (i % 3 + 1); }
 
+  function parsePatchRef(text) {
+    var m = String(text || '').trim().toUpperCase().match(/^P(\d+)-([123])$/);
+    if (!m) throw new Error('Type a preset like P1-3.');
+    var index = (Number(m[1]) - 1) * 3 + Number(m[2]) - 1;
+    if (index < 0 || index > 127) throw new Error('This bridge can select P1-1 through P43-2.');
+    return index;
+  }
+
+  function selectPreset(index) {
+    if (state.current && state.current.index === index) return;
+    var target = label(index);
+    if (!window.confirm('Switch to ' + target + '? Unsaved edit-buffer changes will be lost.')) return;
+    note('Switching to ' + target + '...');
+    api('/api/patch/select', { index: index }).then(function () {
+      return new Promise(function (resolve) { setTimeout(resolve, 600); });
+    }).then(function () {
+      return api('/api/patch/current');
+    }).then(function (p) {
+      rememberCurrent(p);
+      renderPresets();
+      note('Selected ' + p.label + ' ' + p.name + '.');
+      if (state.tone) state.tone.show();
+    }, function (e) { note(e.message, true); });
+  }
+
   function renderPresets() {
     var f = state.features, root = $('view-presets'), h = '<div id="bridge-note" class="msg" role="status"></div>';
     if (f.favorites || f.copy) {
       var rows = patchRows();
       if (f.favorites && state.onlyStarred) rows = rows.filter(function (r) { return state.favPatches[r.index]; });
       h += '<div class="sect">Presets the bridge has seen</div>';
+      h += '<div class="panel preset-jump"><p>Selecting another preset discards unsaved edit-buffer changes.</p>' +
+        '<div class="row"><input type="text" id="select-patch-ref" list="select-patch-list" placeholder="P1-3" autocomplete="off" autocapitalize="characters" spellcheck="false">' +
+        '<button type="button" class="pbtn pri" id="select-patch-go">Select preset</button></div><datalist id="select-patch-list">' +
+        patchRows().map(function (r) { return '<option value="' + esc(r.label) + '">' + esc(r.name) + '</option>'; }).join('') + '</datalist></div>';
       if (f.favorites) h += '<label class="chk" style="display:flex"><input type="checkbox" id="starred-patches"' + (state.onlyStarred ? ' checked' : '') + '><span>Starred only</span></label>';
       h += rows.length ? rows.map(function (r) {
-        var on = !!state.favPatches[r.index];
-        return '<div class="patch"><span class="lbl">' + esc(r.label) + '</span><span class="nm">' + esc(r.name) + '</span>' +
+        var on = !!state.favPatches[r.index], current = state.current && state.current.index === r.index;
+        return '<div class="patch' + (current ? ' current' : '') + '"><span class="lbl">' + esc(r.label) + '</span><span class="nm">' + esc(r.name) + '</span>' +
           (f.favorites ? '<button type="button" class="star" data-star-patch="' + r.index + '" aria-pressed="' + on + '" aria-label="Star ' + esc(r.label) + '">' + (on ? '\u2605' : '\u2606') + '</button>' : '<span></span>') +
+          '<button type="button" class="pbtn select" data-select-patch="' + r.index + '"' + (current ? ' disabled' : '') + '>' + (current ? 'Current' : 'Select') + '</button>' +
           (f.copy ? '<button type="button" class="pbtn copy" data-copy="' + r.index + '">Copy a block</button>' : '') + '</div>';
       }).join('') : '<div class="empty">' + (state.onlyStarred ? 'Nothing starred yet.' : 'No presets seen yet. Read one with GET /api/patch/current and it shows up here.') + '</div>';
     }
@@ -366,9 +414,14 @@
     root.onclick = function (e) {
       var s = e.target.closest('[data-star-patch]');
       if (s) return toggleStar('patch', Number(s.dataset.starPatch), s);
+      var p = e.target.closest('[data-select-patch]');
+      if (p) return selectPreset(Number(p.dataset.selectPatch));
       var c = e.target.closest('[data-copy]');
       if (c) return openCopy(Number(c.dataset.copy));
     };
+    var go = $('select-patch-go'), ref = $('select-patch-ref');
+    if (go) go.onclick = function () { try { selectPreset(parsePatchRef(ref.value)); } catch (e) { note(e.message, true); } };
+    if (ref) ref.onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); go.click(); } };
     var sp = $('starred-patches');
     if (sp) sp.onchange = function () { state.onlyStarred = this.checked; var o = $('onlystar'); if (o) o.checked = this.checked; renderPresets(); if (state.hooks.rerender) state.hooks.rerender(); };
     if ($('do-backup')) $('do-backup').onclick = startBackup;
@@ -606,7 +659,11 @@
     buildChrome();
     renderChrome();
     if (state.url && state.key) {
-      api('/api/health').then(function () { state.connected = true; return loadFavorites(); }).then(changed, function () { state.connected = false; changed(); });
+      api('/api/health').then(function (health) {
+        state.connected = true;
+        state.saveEnabled = health.save_enabled === true;
+        return loadFavorites();
+      }).then(changed, function () { state.connected = false; state.saveEnabled = false; changed(); });
     }
   }
 

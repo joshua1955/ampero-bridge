@@ -3,6 +3,11 @@ import pytest
 import ampero_mini as am
 
 
+def test_header_matches_supported_usb_product():
+    assert am.header_for_pid(0x0080).hex(" ") == "f0 21 25 7f 4d 50 2d 32"
+    assert am.header_for_pid(0x0012).hex(" ") == "f0 21 25 7f 4d 50 2d 64"
+
+
 def test_save_frames_match_editor_capture():
     a, b = am.save_patch(0x4B, "WADE")
     assert a.hex(" ") == "f0 21 25 7f 4d 50 2d 32 12 00 02 06 07 01 4b f7"
